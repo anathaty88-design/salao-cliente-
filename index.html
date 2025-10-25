@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BarberBook - Painel Admin</title>
+
+<!-- jsPDF CDN -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+:root{
+  --bg:#050505;
+  --accent:#00c853;
+  --muted:#bdbdbd;
+  --card:#0b0b0b;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;
+  font-family:Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+  background:linear-gradient(180deg,#070707 0%, #0e0e0e 100%);
+  color:#fff;
+  padding:20px;
+}
+.container{max-width:1000px;margin:0 auto;}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;}
+h1{margin:0;font-size:22px}
+small{color:var(--muted)}
+
+.card{
+  background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+  border-radius:12px;padding:16px;margin-bottom:16px;
+  box-shadow:0 8px 30px rgba(0,0,0,0.6);border:1px solid rgba(255,255,255,0.03);
+}
+input, select{width:100%;padding:10px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:#fff;margin-bottom:10px}
+button{padding:10px 14px;border-radius:10px;border:none;cursor:pointer;font-weight:700}
+.btn{background:var(--accent);color:#001}
+.linkish{background:transparent;border:1px dashed rgba(255,255,255,0.04);color:var(--muted)}
+.table{width:100%;border-collapse:collapse;margin-top:10px}
+.table th, .table td{padding:8px;border-bottom:1px solid rgba(255,255,255,0.1);font-size:12px;text-align:left}
+.status{padding:4px 6px;border-radius:6px;font-size:11px;font-weight:700}
+.status-pendente{background:#ffa000;color:#001}
+.status-pago{background:#00c853;color:#001}
+.status-cancelado{background:#f44336;color:#fff}
+@media(max-width:900px){
+  .table th, .table td{font-size:10px}
+}
+</style>
+</head>
+<body>
+<div class="container">
+<header>
+  <h1>BarberBook - Painel Admin</h1>
+  <div id="adminArea"></div>
+</header>
+
+<div id="loginCard" class="card">
+  <h3>Login Admin</h3>
+  <input type="text" id="adminUser" placeholder="Usuário"/>
+  <input type="password" id="adminPass" placeholder="Senha"/>
+  <button class="btn" id="btnAdminLogin">Entrar</button>
+</div>
+
+<div id="dashboard" style="display:none">
+  <div class="card">
+    <h3>Filtros de Agendamentos</h3>
+    <input type="date" id="filterDate" />
+    <select id="filterProf">
+      <option value="">Todos os profissionais</option>
+    </select>
+    <select id="filterStatus">
+      <option value="">Todos os status</option>
+      <option value="pendente">Pendente</option>
+      <option value="pago">Pago</option>
+      <option value="cancelado">Cancelado</option>
+    </select>
+    <button class="btn" id="btnFilter">Filtrar</button>
+    <button class="linkish" id="btnLogout">Sair</button>
+  </div>
+
+  <div class="card">
+    <h3>Agendamentos</h3>
+    <table class="table" id="apptTable">
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Cliente</th>
+          <th>Contato</th>
+          <th>Profissional</th>
+          <th>Serviços</th>
+          <th>Data/Hora</th>
+          <th>Total</th>
+          <th>Status</th>
+          <th>Ações</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h3>Resumo Financeiro</h3>
+    <div>Total: <span id="totalRevenue">R$0,00</span></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  const ADMIN_USER = 'admin';
+  const ADMIN_PASS = '123456'; // para MVP, pode trocar depois
+
+  const APPT_KEY = 'bb_appointments_v1';
+  const PROFESSIONALS = [
+    { id: 'p1', name: 'Rafael — Mestre do Corte' },
+    { id: 'p2', name: 'Lucas — Barbeiro Senior' },
+    { id: 'p3', name: 'Pedro — Especialista em Barba' }
+  ];
+
+  const loginCard = document.getElementById('loginCard');
+  const dashboard = document.getElementById('dashboard');
+  const btnAdminLogin = document.getElementById('btnAdminLogin');
+  const btnLogout = document.getElementById('btnLogout');
+  const filterProf = document.getElementById('filterProf');
+  const filterStatus = document.getElementById('filterStatus');
+  const filterDate = document.getElementById('filterDate');
+  const btnFilter = document.getElementById('btnFilter');
+  const apptTableBody = document.querySelector('#apptTable tbody');
+  const totalRevenueEl = document.getElementById('totalRevenue');
+
+  // fill prof filter
+  PROFESSIONALS.forEach(p=>{
+    const opt = document.createElement('option');
+    opt.value=p.name;
+    opt.textContent=p.name;
+    filterProf.appendChild(opt);
+  });
+
+  function formatCurrency(v){
+    return 'R$' + v.toFixed(2).replace('.', ',');
+  }
+
+  function loadAppointments(){
+    return JSON.parse(localStorage.getItem(APPT_KEY)||'[]');
+  }
+
+  function saveAppointments(arr){
+    localStorage.setItem(APPT_KEY, JSON.stringify(arr));
+  }
+
+  function renderAppointments(filter={}){
+    let list = loadAppointments();
+    if(filter.professional) list = list.filter(a=>a.professional===filter.professional);
+    if(filter.status) list = list.filter(a=>a.status===filter.status);
+    if(filter.date) list = list.filter(a=>a.when.startsWith(filter.date));
+
+    apptTableBody.innerHTML = '';
+    let totalRevenue = 0;
+    list.forEach(a=>{
+      totalRevenue += a.total;
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td>${a.id}</td>
+        <td>${a.userName}</td>
+        <td>${a.userContact}</td>
+        <td>${a.professional}</td>
+        <td>${a.services.map(s=>s.title+' x'+s.qty).join(', ')}</td>
+        <td>${a.when}</td>
+        <td>${formatCurrency(a.total)}</td>
+        <td><span class="status status-${a.status||'pendente'}">${a.status||'pendente'}</span></td>
+        <td>
+          <button class="btn" data-id="${a.id}" data-action="download">PDF</button>
+          <button class="linkish" data-id="${a.id}" data-action="status">Alterar status</button>
+        </td>
+      `;
+      apptTableBody.appendChild(tr);
+    });
+    totalRevenueEl.textContent = formatCurrency(totalRevenue);
+  }
+
+  btnAdminLogin.addEventListener('click', ()=>{
+    const user = document.getElementById('adminUser').value;
+    const pass = document.getElementById('adminPass').value;
+    if(user===ADMIN_USER && pass===ADMIN_PASS){
+      loginCard.style.display='none';
+      dashboard.style.display='block';
+      renderAppointments();
+      alert('Login admin OK');
+    } else { alert('Usuário ou senha incorretos'); }
+  });
+
+  btnLogout.addEventListener('click', ()=>{
+    dashboard.style.display='none';
+    loginCard.style.display='block';
+  });
+
+  btnFilter.addEventListener('click', ()=>{
+    const prof = filterProf.value;
+    const status = filterStatus.value;
+    const date = filterDate.value;
+    renderAppointments({professional:prof,status:status,date:date});
+  });
+
+  // actions table
+  apptTableBody.addEventListener('click', (e)=>{
+    const btn = e.target.closest('button');
+    if(!btn) return;
+    const action =
